@@ -2,10 +2,23 @@
 import { useState, useEffect } from 'react'
 import useSWR from 'swr'
 import type { CopilotUsageResponse } from '@/lib/copilot-usage'
-import { Save, Eye, EyeOff, RefreshCw, Brain, Bell, Database, Settings as SettingsIcon, Mail, Server, GitBranch, Send, CheckCircle, XCircle, AlertTriangle, Shield, Loader2 } from 'lucide-react'
+import { Save, Eye, EyeOff, RefreshCw, Brain, Bell, Database, Settings as SettingsIcon, Mail, Server, GitBranch, Send, CheckCircle, XCircle, AlertTriangle, Shield, Loader2, Info } from 'lucide-react'
+import AboutPanel from '@/components/settings/AboutPanel'
 
 const fetcher = (url: string) => fetch(url).then(r => r.json())
 const MASKED = '***configured***'
+
+const TABS = [
+  { id: 'infrastructure', label: 'Infrastructure', icon: Database },
+  { id: 'alerting', label: 'Alerting', icon: Bell },
+  { id: 'email', label: 'Email', icon: Mail },
+  { id: 'ai', label: 'AI Copilot', icon: Brain },
+  { id: 'general', label: 'General', icon: SettingsIcon },
+  { id: 'audit', label: 'Audit Log', icon: Shield },
+  { id: 'about', label: 'About', icon: Info },
+] as const
+type TabId = typeof TABS[number]['id']
+const FORM_TABS: TabId[] = ['infrastructure', 'alerting', 'email', 'ai', 'general']
 
 const AI_PROVIDERS = [
   {
@@ -132,12 +145,16 @@ const ACTION_COLOR: Record<string, string> = {
   'incident.acknowledge': 'text-yellow-400',
   'incident.assign':  'text-blue-400',
   'incident.update':  'text-slate-400',
+  'update.verify':    'text-sky-400',
+  'update.approve':   'text-amber-400',
+  'user.super_admin.designate': 'text-amber-400',
 }
 
 export default function SettingsPage() {
   const { data: settings, mutate } = useSWR<AppSettings>('/api/settings', fetcher)
   const { data: usage, mutate: refreshUsage } = useSWR<CopilotUsageResponse>('/api/copilot/usage', fetcher, { refreshInterval: 30000 })
   const { data: auditLog = [], mutate: refreshAudit } = useSWR<AuditEntry[]>('/api/audit?limit=100', fetcher, { refreshInterval: 60000 })
+  const [tab, setTab] = useState<TabId>('infrastructure')
   const [form, setForm] = useState<AppSettings | null>(null)
   const [showKey, setShowKey] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -351,7 +368,19 @@ export default function SettingsPage() {
   const currentProvider = AI_PROVIDERS.find(p => p.id === form.aiProvider) ?? AI_PROVIDERS[0]
 
   return (
-    <div className="p-4 sm:p-6 space-y-6 max-w-2xl mx-auto">
+    <div className="p-4 sm:p-6 space-y-6 max-w-3xl mx-auto">
+      <div className="flex gap-1 bg-[#111827] border border-slate-800/60 rounded-2xl p-1 overflow-x-auto">
+        {TABS.map(t => {
+          const Icon = t.icon
+          return (
+            <button key={t.id} onClick={() => setTab(t.id)} title={t.label}
+              className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium transition-colors flex-shrink-0 ${tab === t.id ? 'bg-orange-500/20 text-orange-400 border border-orange-500/30' : 'text-slate-400 hover:text-slate-200 border border-transparent'}`}>
+              <Icon size={13} /><span className="hidden sm:inline">{t.label}</span>
+            </button>
+          )
+        })}
+      </div>
+
       {toast && (
         <div className={`rounded-xl border px-3 py-2 text-xs ${toast.kind === 'success' ? 'bg-green-500/10 border-green-500/30 text-green-300' : toast.kind === 'warning' ? 'bg-amber-500/10 border-amber-500/30 text-amber-300' : 'bg-red-500/10 border-red-500/30 text-red-300'}`}>
           <div className="font-semibold">{toast.title}</div>
@@ -359,6 +388,7 @@ export default function SettingsPage() {
         </div>
       )}
 
+      {tab === 'infrastructure' && (<>
       {/* Status banner */}
       {isLive ? (
         <div className="bg-green-500/10 border border-green-500/30 rounded-2xl px-4 py-3 flex items-center gap-2 text-xs text-green-400">
@@ -463,7 +493,10 @@ export default function SettingsPage() {
         </Field>
       </Section>
 
+      </>)}
+
       {/* Alerting */}
+      {tab === 'alerting' && (
       <Section icon={Bell} title="Alerting" subtitle="Thresholds & notifications">
         <Field label="Critical Temp Threshold (°C)">
           <input type="number" value={form.criticalTempThreshold} onChange={e => update('criticalTempThreshold', +e.target.value)}
@@ -571,7 +604,10 @@ export default function SettingsPage() {
         </Field>
       </Section>
 
+      )}
+
       {/* SMTP */}
+      {tab === 'email' && (
       <Section icon={Mail} title="SMTP / Email Delivery" subtitle="Outbound email for alert notifications">
         <Field label="SMTP Host" hint="e.g. smtp.gmail.com, smtp.office365.com, your mail server">
           <input value={form.smtpHost} onChange={e => update('smtpHost', e.target.value)} placeholder="smtp.gmail.com"
@@ -630,7 +666,10 @@ export default function SettingsPage() {
         </Field>
       </Section>
 
+      )}
+
       {/* AI Copilot */}
+      {tab === 'ai' && (
       <Section icon={Brain} title="AI Copilot" subtitle="Provider, model, and API configuration">
         <Field label="AI Provider">
           <select
@@ -767,15 +806,20 @@ export default function SettingsPage() {
         )}
       </Section>
 
+      )}
+
       {/* General */}
+      {tab === 'general' && (
       <Section icon={SettingsIcon} title="General" subtitle="Dashboard preferences">
         <Field label="Default Refresh Interval (seconds)">
           <input type="number" value={form.defaultRefreshInterval} onChange={e => update('defaultRefreshInterval', +e.target.value)}
             className="settings-input w-24" min={5} max={300} step={5} />
         </Field>
       </Section>
+      )}
 
       {/* Audit Log */}
+      {tab === 'audit' && (
       <Section icon={Shield} title="Audit Log" subtitle="Who did what, and when (last 100 entries)">
         <div className="flex items-center justify-between mb-1">
           <span className="text-[11px] text-slate-500">{auditLog.length} entries</span>
@@ -785,23 +829,40 @@ export default function SettingsPage() {
         </div>
         {auditLog.length === 0
           ? <div className="text-xs text-slate-600 text-center py-4">No audit entries yet — actions will appear here.</div>
-          : <div className="space-y-1 max-h-96 overflow-y-auto pr-1">
-            {auditLog.map((e, i) => (
-              <div key={i} className="flex items-start gap-2 p-2 rounded-lg bg-slate-900/50 text-[11px]">
-                <span className="text-slate-600 shrink-0 w-32 truncate" title={e.ts}>
-                  {new Date(e.ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                </span>
-                <span className={`shrink-0 w-36 font-mono truncate ${ACTION_COLOR[e.action] ?? 'text-slate-400'}`}>{e.action}</span>
-                <span className="text-slate-300 flex-1 truncate" title={e.detail}>{e.detail}</span>
-                <span className="text-slate-600 shrink-0 hidden sm:block">{e.actor}</span>
-                <span className="text-slate-700 shrink-0 hidden lg:block">{e.ip}</span>
-              </div>
-            ))}
+          : <div tabIndex={0} aria-label="Audit log entries" className="max-h-96 overflow-auto">
+            <table aria-label="Audit Log" className="w-full min-w-[48rem] text-left text-[11px]">
+              <thead className="sticky top-0 bg-slate-900 text-slate-400">
+                <tr>
+                  <th scope="col" className="p-2">Time</th>
+                  <th scope="col" className="p-2">Action</th>
+                  <th scope="col" className="p-2">Detail</th>
+                  <th scope="col" className="p-2">Actor</th>
+                  <th scope="col" className="p-2">IP address</th>
+                </tr>
+              </thead>
+              <tbody>
+                {auditLog.map((e, i) => (
+                  <tr key={i} className="border-t border-slate-800 bg-slate-900/50 align-top">
+                    <td className="whitespace-nowrap p-2 text-slate-500" title={e.ts}>
+                      {new Date(e.ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                    </td>
+                    <td className={`p-2 font-mono ${ACTION_COLOR[e.action] ?? 'text-slate-400'}`}>{e.action}</td>
+                    <td className="min-w-48 break-words p-2 text-slate-300">{e.detail}</td>
+                    <td className="break-all p-2 text-slate-500">{e.actor}</td>
+                    <td className="whitespace-nowrap p-2 text-slate-500">{e.ip}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         }
       </Section>
+      )}
+
+      {tab === 'about' && <AboutPanel />}
 
       {/* Save */}
+      {FORM_TABS.includes(tab) && (
       <div className="flex items-center gap-3">
         <button onClick={save} disabled={saving}
           className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-400 disabled:opacity-50 text-white text-sm font-medium">
@@ -811,6 +872,7 @@ export default function SettingsPage() {
         {saved && <span className="text-xs text-green-400">Settings saved!</span>}
         {saveError && <span className="text-xs text-red-400">Save failed: {saveError}</span>}
       </div>
+      )}
     </div>
   )
 }

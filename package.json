@@ -8,7 +8,8 @@
     "build": "next build",
     "start": "next start -p 3040",
     "lint": "eslint",
-    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "test": "node --experimental-strip-types --test tests/*.test.ts tests/*.test.cjs",
+    "test:update-integration": "node tests/update-integration.cjs",
     "test:incident-e2e": "node --experimental-strip-types tests/incident-e2e.mts"
   },
   "dependencies": {

@@ -13,6 +13,8 @@ export interface User {
   passwordSalt: string
   active?: boolean
   mustChangePassword?: boolean
+  // Only the designated super-admin may verify and approve application updates.
+  superAdmin?: boolean
   createdAt: string
   lastLogin?: string
 }
@@ -67,6 +69,10 @@ export function findUserById(id: string): User | null {
   return readUsers().find(u => u.id === id) ?? null
 }
 
+export function isSuperAdmin(user: User | null | undefined): boolean {
+  return Boolean(user && user.superAdmin === true && user.role === 'admin' && user.active !== false)
+}
+
 export function createUser(data: {
   email: string
   name: string
@@ -102,6 +108,7 @@ export function updateUser(
   const users = readUsers()
   const idx = users.findIndex(u => u.id === id)
   if (idx === -1) throw new Error('User not found')
+  if (users[idx].superAdmin && updates.role && updates.role !== 'admin') throw new Error('The super-admin must remain an admin')
   if (updates.name) users[idx].name = updates.name
   if (updates.role) {
     users[idx].role = updates.role
@@ -127,6 +134,7 @@ export function deleteUser(id: string): void {
   const users = readUsers()
   const user = users.find(u => u.id === id)
   if (!user) throw new Error('User not found')
+  if (user.superAdmin) throw new Error('The super-admin cannot be deleted')
   const admins = users.filter(u => u.role === 'admin')
   if (user.role === 'admin' && admins.length <= 1) {
     throw new Error('Cannot delete the last admin')
@@ -149,6 +157,13 @@ export function ensureAdminExists(): void {
   if (!email || !password) return
   const existing = findUserByEmail(email)
   if (!existing) {
-    createUser({ email, name: 'Admin', role: 'admin', password, mustChangePassword: true })
+    const fresh = readUsers().length === 0
+    const admin = createUser({ email, name: 'Admin', role: 'admin', password, mustChangePassword: true })
+    // Only a fresh installation's bootstrap admin is designated super-admin automatically.
+    if (fresh) {
+      const users = readUsers()
+      const created = users.find(u => u.id === admin.id)
+      if (created) { created.superAdmin = true; writeUsers(users) }
+    }
   }
 }

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getSession } from '@/lib/auth'
+import { findUserById, isSuperAdmin } from '@/lib/user-store'
 
 export async function GET() {
   const session = await getSession()
@@ -11,5 +12,6 @@ export async function GET() {
     email: session.email,
     name: session.name,
     role: session.role,
+    superAdmin: isSuperAdmin(findUserById(session.id)),
   })
 }

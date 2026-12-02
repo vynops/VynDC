@@ -56,6 +56,7 @@ Built on **Next.js 15 App Router**, VynDC connects directly to your Prometheus s
 - [Installation](#installation)
   - [Local Development](#local-development)
   - [Production with PM2](#production-with-pm2)
+  - [Version and Updates](#version-and-updates)
 - [Configuration](#configuration)
 - [Supported Hardware & Integrations](#supported-hardware--integrations)
 - [Incident Management](#incident-management)
@@ -228,6 +229,87 @@ pm2 save
 pm2 startup   # enable auto-start on reboot
 ```
 
+### Version and Updates
+
+**Settings** is split into tabs: Infrastructure, Alerting, Email, AI Copilot, General, Audit Log and About. Settings form changes are kept while switching tabs and are saved together with **Save Settings**.
+
+**Settings → About** shows the installed version (commit, build date, tag, and source: release manifest, Git, or unknown) and compares it with the latest published GitHub release of `vynops/VynDC`. It lists added, changed and deleted files and any reasons the release needs separate maintenance. Unknown versions, GitHub API failures and rate limits are reported explicitly and are never shown as "up to date". Set `VYNDC_GITHUB_TOKEN` (read-only) to raise GitHub API limits.
+
+#### Publishing releases
+
+Publishing a GitHub release runs `.github/workflows/release-package.yml`, which uses `scripts/package-release.mjs` to attach three assets to the release:
+- `vyndc-source.tar.gz`: the tracked application source plus `release-version.json`, which records the commit, date, tag, data compatibility and a per-file SHA-256 manifest. `data/`, runtime directories, `.env*` files and key or certificate files are excluded.
+- `vyndc-manifest.json`: the same manifest.
+- `vyndc-sha256.txt`: checksums of the two files above.
+
+The publisher must add this exact line to the release notes once the release has been confirmed compatible with existing client data:
+
+```text
+VYNDC_DATA_COMPATIBLE: true
+```
+
+Releases without the line can be viewed but not installed automatically.
+Excluding files from a package does not remove them from Git history, GitHub's generated source archives or previously published releases. Review any tracked client, runtime or secret files separately.
+
+#### Installing without Git
+
+Verify the release checksums and manifest before installation. The following commands are for a new, empty directory; do not extract a release over existing client data or configuration.
+
+```bash
+mkdir vyndc && tar -xzf vyndc-source.tar.gz -C vyndc && cd vyndc
+npm ci && npm run build && pm2 start npm --name vyndc -- start -- -p 3040
+```
+
+A package install starts without `data/` files. Inventory, rack topology, Copilot history and autonomous-ops state start empty or use their simulation defaults until configured.
+
+`release-version.json` is the trusted baseline for automatic updates. An installation without it, such as a Git checkout, still shows its version, but updates have to be installed manually.
+
+#### Enabling automatic installation (disabled by default)
+
+1. Designate exactly one existing, active admin as the super-admin. Only this account can verify and approve installations. On a new install with an empty user store, the bootstrap admin (`VYNDC_ADMIN_EMAIL`) becomes the super-admin. Existing installations have no super-admin until one is designated:
+   ```bash
+   node scripts/designate-super-admin.mjs owner@example.com
+   ```
+   The super-admin cannot be deleted or demoted, and is shown with a **Super Admin** badge on the Team page. The designation is recorded in the audit log.
+2. Add `VYNDC_UPDATES_ENABLED=true` to the `vyndc` PM2 environment, then run `pm2 restart vyndc --update-env`.
+   - Installation also requires `NODE_ENV=production`, a manifest baseline whose commit matches the build, and a PM2-managed process (`npm start`, `npm start -- -p <port>` or `next start`).
+   - On Windows, also set `VYNDC_UPDATES_WINDOWS_ACL_CONFIRMED=true` after restricting `data/` to the service account.
+   - If the app does not listen on port 3040, set `VYNDC_PORT`.
+
+#### Install flow
+
+1. **Verify (read-only).** The super-admin clicks **Verify**. The server downloads the release and checks the SHA-256 checksums, the manifest and every file hash. It then compares the installed files with the trusted baseline. Locally modified files, protected paths and maintenance reasons block the installation. The approved plan is valid for 15 minutes and can be used for one installation only.
+2. **Approve.** The super-admin types the release tag and confirms. The approval is audited as `update.verify` / `update.approve`.
+3. **Worker.** An independent PM2 worker named `vyndc-update-<id>` takes the lock in `data/.vyndc-updater/` and records durable status there. It checks the release again, stops `vyndc`, backs up the affected files, `.next` and `release-version.json`, replaces only the changed application files, runs `npm run build`, starts `vyndc`, checks its health with a per-job token and marks the update completed. The About tab polls the status throughout.
+
+**Always blocked:** changes to `package.json`, lockfiles or `.npmrc`/`.nvmrc`; migrations; changes under `data/`, `backups/`, `logs/` or `node_modules/`; changes to `.env*`, key or certificate files, `ecosystem.config.js` or `scripts/setup-env.mjs`; unsafe paths; and releases without the data-compatibility line. Client data, configuration and secrets are never touched.
+
+**Failure handling.** If the build, start or health check fails, the worker restores the backup and restarts the previous version. The final status is `rolled-back`. If a safe rollback is not possible, the status is `manual-recovery-required` and the lock stays held:
+
+```bash
+node scripts/update-recover.js            # dry run: shows what would be restored
+pm2 stop vyndc && node scripts/update-recover.js --confirm && pm2 restart vyndc
+```
+
+#### Limitations
+
+- The app is offline while the worker builds the new release, typically for 1–3 minutes. The incident worker does not run during that time.
+- Dependency, migration and configuration changes always need manual maintenance.
+- Each finished update leaves a stopped `vyndc-update-<id>` PM2 entry; remove it with `pm2 delete`.
+- Backups, and the output of a failed build, are kept in `data/.vyndc-updater/backup-<id>/`. Delete old ones manually.
+- Git checkouts, including the current production server, must first be reinstalled from a release package before they can update automatically.
+- `.gitattributes` rules that rewrite file contents (`eol`, `export-subst`) cause hash mismatches and must not be used.
+- On Windows, the worker identifies the server process by PID equality, so PM2 must run `next start` directly.
+
+#### Testing
+
+```bash
+npm test                          # all unit tests, including tests/update-*.test.cjs
+npm run test:update-integration   # isolated end-to-end test: packaging, install, conflicts, failures, rollback
+```
+
+The integration test builds real release packages in a scratch Git repository and installs v9.0.0 without Git. It runs the app under its own PM2 daemon, with GitHub replaced by a local mock. It then exercises installation, conflict, maintenance and rollback releases and verifies that client data is preserved. It does not touch production.
+
 ---
 
 ## Configuration
@@ -241,6 +323,9 @@ Bootstrap variables generated in `.env.local`:
 | `VYNDC_ADMIN_PASSWORD` | Temporary bootstrap password; defaults to `changeme` and must be changed on first login | generated automatically |
 | `GROQ_API_KEY` | Optional Groq API key fallback; AI can also be configured in Settings | optional |
 | `VYNDC_INCIDENT_WORKER_ENABLED` | Set to `true` to enable the background incident worker; disabled by default | optional, not generated |
+| `VYNDC_UPDATES_ENABLED` | Set to `true` to allow the super-admin to install releases from Settings → About; disabled by default | optional, not generated |
+| `VYNDC_GITHUB_TOKEN` | Read-only GitHub token to raise API limits for release checks | optional, not generated |
+| `VYNDC_PORT` | Application port used by the update worker's health check; defaults to `3040` | optional, not generated |
 
 Prometheus, AI, SNMP, IPMI, and notification settings are configured from the dashboard rather than required environment variables.
 
@@ -366,7 +451,11 @@ Configure on-call shifts and escalation policies from the **On-Call** and **Rout
 
 ## AI Copilot
 
-VynDC includes a conversational AI copilot powered by **Groq Llama-4** for real-time infrastructure queries.
+VynDC includes a conversational AI copilot for real-time infrastructure queries. Choose the provider and model in **Settings → AI Copilot**, including Anthropic Claude Sonnet 5.5.
+
+OpenAI-compatible providers are requested in non-streaming mode. Gateways that return server-sent events anyway are supported: Copilot assembles the reply and records any reported token usage. Malformed or interrupted streams surface as provider errors.
+
+**Today's Usage** combines token usage from successful Copilot replies across providers. Settings also shows all-time tokens and the last seven UTC days by provider and model. Older usage without a recorded provider and model is shown as unattributed. Connection tests and built-in fallback replies do not count.
 
 ```
 "Why is rack A03 running hot?"

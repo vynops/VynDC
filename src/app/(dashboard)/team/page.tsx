@@ -11,7 +11,7 @@ const ROLE_BADGE: Record<string, string> = {
   viewer: 'bg-slate-700 text-slate-400 border border-slate-600',
 }
 
-interface UserRecord { id: string; email: string; name: string; role: string; active: boolean; lastLogin?: string; createdAt: string }
+interface UserRecord { id: string; email: string; name: string; role: string; active: boolean; superAdmin?: boolean; lastLogin?: string; createdAt: string }
 
 function InviteModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const [form, setForm] = useState({ name: '', email: '', password: '', role: 'viewer' })
@@ -179,7 +179,7 @@ export default function TeamPage() {
                       {user.name.charAt(0).toUpperCase()}
                     </div>
                     <div>
-                      <div className="text-white font-medium">{user.name}</div>
+                      <div className="text-white font-medium">{user.name}{user.superAdmin && <span className="ml-1.5 text-[9px] bg-amber-500/10 text-amber-300 px-1.5 py-0.5 rounded-full">Super Admin</span>}</div>
                       <div className="text-slate-500 text-[10px]">{user.email}</div>
                     </div>
                   </div>
